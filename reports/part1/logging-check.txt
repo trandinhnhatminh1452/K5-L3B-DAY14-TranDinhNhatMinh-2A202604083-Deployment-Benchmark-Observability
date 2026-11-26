@@ -1,0 +1,2 @@
+WARNING:root:OPENAI_API_KEY not set — using mock LLM
+root_logger_level=WARNING

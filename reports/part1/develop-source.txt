@@ -1,0 +1,54 @@
+     1	"""
+     2	❌ BASIC — Agent "Kiểu Localhost" (Anti-patterns)
+     3	
+     4	Đây là cách KHÔNG NÊN làm. Dùng để so sánh với advanced/.
+     5	Hãy đếm bao nhiêu vấn đề bạn tìm được trong file này.
+     6	"""
+     7	import os
+     8	
+     9	from fastapi import FastAPI
+    10	import uvicorn
+    11	from utils.mock_llm import ask
+    12	
+    13	app = FastAPI(title="My Agent")
+    14	
+    15	# ❌ Vấn đề 1: API key hardcode trong code
+    16	# Nếu push lên GitHub → key bị lộ ngay lập tức
+    17	OPENAI_API_KEY = "sk-hardcoded-fake-key-never-do-this"
+    18	DATABASE_URL = "postgresql://admin:password123@localhost:5432/mydb"
+    19	
+    20	# ❌ Vấn đề 2: Không có config management
+    21	DEBUG = True
+    22	MAX_TOKENS = 500
+    23	
+    24	
+    25	@app.get("/")
+    26	def home():
+    27	    return {"message": "Hello! Agent is running on my machine :)"}
+    28	
+    29	# curl -X POST "http://localhost:8000/ask?question=Hello"
+    30	@app.post("/ask")
+    31	def ask_agent(question: str):
+    32	    # ❌ Vấn đề 3: Print thay vì proper logging
+    33	    print(f"[DEBUG] Got question: {question}")
+    34	    print(f"[DEBUG] Using key: {OPENAI_API_KEY}")  # ❌ log ra secret!
+    35	
+    36	    response = ask(question)
+    37	
+    38	    print(f"[DEBUG] Response: {response}")
+    39	    return {"answer": response}
+    40	
+    41	
+    42	# ❌ Vấn đề 4: Không có health check endpoint
+    43	# Nếu agent crash, platform không biết để restart
+    44	
+    45	# ❌ Vấn đề 5: Port cố định — không đọc từ environment
+    46	# Trên Railway/Render, PORT được inject qua env var
+    47	if __name__ == "__main__":
+    48	    print("Starting agent on localhost:8000...")
+    49	    uvicorn.run(
+    50	        "app:app",
+    51	        host="localhost",   # ❌ chỉ chạy được trên local
+    52	        port=8000,          # ❌ cứng port
+    53	        reload=True         # ❌ debug reload trong production
+    54	    )

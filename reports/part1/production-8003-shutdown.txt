@@ -1,0 +1,1 @@
+SIGINT exit_code=0

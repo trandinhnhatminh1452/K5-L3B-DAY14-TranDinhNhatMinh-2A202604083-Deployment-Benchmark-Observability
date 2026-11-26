@@ -1,0 +1,7 @@
+HTTP/1.1 200 OK
+date: Thu, 26 Nov 2026 10:31:19 GMT
+server: uvicorn
+content-length: 129
+content-type: application/json
+
+{"status":"ok","uptime_seconds":1.4,"version":"1.0.0","environment":"development","timestamp":"2026-11-26T10:31:20.137978+00:00"}

@@ -1,0 +1,199 @@
+     1	"""
+     2	✅ ADVANCED — 12-Factor Compliant Agent
+     3	
+     4	So sánh với basic/app.py để thấy sự khác biệt:
+     5	  ✅ Config từ environment variables
+     6	  ✅ Structured JSON logging
+     7	  ✅ Health check endpoint
+     8	  ✅ Graceful shutdown
+     9	  ✅ 0.0.0.0 binding (chạy được trong container)
+    10	  ✅ Port từ PORT env var (Railway/Render inject tự động)
+    11	"""
+    12	import os
+    13	import signal
+    14	import logging
+    15	import json
+    16	import time
+    17	from datetime import datetime, timezone
+    18	from contextlib import asynccontextmanager
+    19	
+    20	
+    21	from fastapi import FastAPI, Request, HTTPException
+    22	from fastapi.middleware.cors import CORSMiddleware
+    23	import uvicorn
+    24	from config import settings
+    25	from utils.mock_llm import ask
+    26	
+    27	# ✅ Structured JSON logging — dễ parse trong log aggregator (Datadog, Loki...)
+    28	logging.basicConfig(
+    29	    level=logging.DEBUG if settings.debug else logging.INFO,
+    30	    format='{"time":"%(asctime)s","level":"%(levelname)s","msg":"%(message)s"}',
+    31	)
+    32	logger = logging.getLogger(__name__)
+    33	
+    34	# Track startup time cho /health
+    35	START_TIME = time.time()
+    36	is_ready = False  # readiness flag
+    37	
+    38	
+    39	@asynccontextmanager
+    40	async def lifespan(app: FastAPI):
+    41	    """
+    42	    ✅ Lifecycle management:
+    43	    - startup: khởi tạo connections, load model
+    44	    - shutdown: đóng connections gracefully
+    45	    """
+    46	    global is_ready
+    47	
+    48	    # --- Startup ---
+    49	    logger.info(json.dumps({
+    50	        "event": "startup",
+    51	        "app": settings.app_name,
+    52	        "version": settings.app_version,
+    53	        "env": settings.environment,
+    54	        "port": settings.port,
+    55	    }))
+    56	    # Simulate loading model/connecting DB
+    57	    time.sleep(0.1)
+    58	    is_ready = True
+    59	    logger.info("Agent is ready to serve requests")
+    60	
+    61	    yield  # App running
+    62	
+    63	    # --- Shutdown ---
+    64	    is_ready = False
+    65	    logger.info("Agent shutting down gracefully — finishing in-flight requests...")
+    66	    time.sleep(0.1)  # Cho request hiện tại hoàn thành
+    67	    logger.info("Shutdown complete")
+    68	
+    69	
+    70	app = FastAPI(
+    71	    title=settings.app_name,
+    72	    version=settings.app_version,
+    73	    lifespan=lifespan,
+    74	)
+    75	
+    76	# ✅ CORS — chỉ cho phép origins được cấu hình
+    77	app.add_middleware(
+    78	    CORSMiddleware,
+    79	    allow_origins=settings.allowed_origins,
+    80	    allow_methods=["GET", "POST"],
+    81	    allow_headers=["*"],
+    82	)
+    83	
+    84	
+    85	# ============================================================
+    86	# ENDPOINTS
+    87	# ============================================================
+    88	
+    89	@app.get("/")
+    90	def root():
+    91	    return {
+    92	        "app": settings.app_name,
+    93	        "version": settings.app_version,
+    94	        "environment": settings.environment,
+    95	        "status": "running",
+    96	    }
+    97	
+    98	# curl -X POST http://localhost:8000/ask \
+    99	#   -H "Content-Type: application/json" \
+   100	#   -d '{"question": "Hello"}'
+   101	
+   102	@app.post("/ask")
+   103	async def ask_agent(request: Request):
+   104	    body = await request.json()
+   105	    question = body.get("question", "")
+   106	
+   107	    if not question:
+   108	        raise HTTPException(status_code=422, detail="question field is required")
+   109	
+   110	    # ✅ Structured logging — KHÔNG log secrets
+   111	    logger.info(json.dumps({
+   112	        "event": "agent_request",
+   113	        "question_length": len(question),
+   114	        "client_ip": request.client.host,
+   115	    }))
+   116	
+   117	    response = ask(question)
+   118	
+   119	    logger.info(json.dumps({
+   120	        "event": "agent_response",
+   121	        "response_length": len(response),
+   122	    }))
+   123	
+   124	    return {
+   125	        "question": question,
+   126	        "answer": response,
+   127	        "model": settings.llm_model,
+   128	    }
+   129	
+   130	
+   131	# ============================================================
+   132	# HEALTH CHECK — Required for cloud deployment
+   133	# ============================================================
+   134	
+   135	@app.get("/health")
+   136	def health_check():
+   137	    """
+   138	    ✅ Liveness probe: "Agent có còn sống không?"
+   139	    Platform gọi endpoint này định kỳ.
+   140	    Nếu trả về non-200 → platform restart container.
+   141	    """
+   142	    uptime = round(time.time() - START_TIME, 1)
+   143	    return {
+   144	        "status": "ok",
+   145	        "uptime_seconds": uptime,
+   146	        "version": settings.app_version,
+   147	        "environment": settings.environment,
+   148	        "timestamp": datetime.now(timezone.utc).isoformat(),
+   149	    }
+   150	
+   151	
+   152	@app.get("/ready")
+   153	def readiness_check():
+   154	    """
+   155	    ✅ Readiness probe: "Agent có sẵn sàng nhận request chưa?"
+   156	    Load balancer dùng cái này để quyết định có route traffic vào không.
+   157	    Trả về 503 khi đang khởi động hoặc quá tải.
+   158	    """
+   159	    if not is_ready:
+   160	        raise HTTPException(status_code=503, detail="Agent not ready yet")
+   161	    return {"ready": True}
+   162	
+   163	
+   164	@app.get("/metrics")
+   165	def metrics():
+   166	    """
+   167	    ✅ Basic metrics endpoint — có thể scrape bởi Prometheus.
+   168	    """
+   169	    return {
+   170	        "uptime_seconds": round(time.time() - START_TIME, 1),
+   171	        "environment": settings.environment,
+   172	        "version": settings.app_version,
+   173	    }
+   174	
+   175	
+   176	# ============================================================
+   177	# GRACEFUL SHUTDOWN
+   178	# ============================================================
+   179	
+   180	def handle_sigterm(*args):
+   181	    """
+   182	    ✅ Xử lý SIGTERM — signal mà platform gửi khi muốn tắt container.
+   183	    Cho phép request hiện tại hoàn thành trước khi tắt.
+   184	    """
+   185	    logger.info("Received SIGTERM — initiating graceful shutdown")
+   186	    # uvicorn sẽ tự handle, nhưng bạn có thể thêm cleanup logic ở đây
+   187	
+   188	
+   189	signal.signal(signal.SIGTERM, handle_sigterm)
+   190	
+   191	
+   192	if __name__ == "__main__":
+   193	    logger.info(f"Starting {settings.app_name} on {settings.host}:{settings.port}")
+   194	    uvicorn.run(
+   195	        "app:app" if settings.debug else app,
+   196	        host=settings.host,   # ✅ 0.0.0.0 — nhận kết nối từ bên ngoài container
+   197	        port=settings.port,    # ✅ từ PORT env var
+   198	        reload=settings.debug, # ✅ reload chỉ khi DEBUG=true
+   199	    )
