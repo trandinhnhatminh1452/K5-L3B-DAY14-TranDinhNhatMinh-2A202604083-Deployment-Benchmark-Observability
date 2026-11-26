@@ -19,6 +19,7 @@ Ví dụ:
 Exit code 1 nếu accuracy < --min-accuracy hoặc có regression so với baseline
 → dùng được làm bước "quality gate" trong CI/CD trước khi deploy.
 """
+from __future__ import annotations
 import argparse
 import json
 import os
